@@ -1,0 +1,41 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["cpu"]
+cpu = ["dep:quantinfer-backend-cpu"]
+cpu-simd = ["cpu", "quantinfer-backend-cpu/simd"]
+wgpu = ["dep:quantinfer-backend-wgpu", "quantinfer-backend-wgpu/native"]
+cuda = ["dep:quantinfer-backend-cuda", "quantinfer-backend-cuda/native"]
+metal = ["dep:quantinfer-backend-metal", "quantinfer-backend-metal/native"]
+ascend = ["dep:quantinfer-backend-ascend", "quantinfer-backend-ascend/native"]
+kleidiai = ["dep:quantinfer-backend-kleidiai", "quantinfer-backend-kleidiai/native"]
+tmac = ["dep:quantinfer-backend-tmac"]
+candle = ["dep:quantinfer-adapter-candle", "quantinfer-adapter-candle/candle"]
+wasm = []
+wasi-nn = []
+
+[dependencies]
+quantinfer-core.workspace = true
+quantinfer-format.workspace = true
+quantinfer-model.workspace = true
+quantinfer-tokenizer.workspace = true
+quantinfer-kernel.workspace = true
+quantinfer-runtime.workspace = true
+quantinfer-quant.workspace = true
+quantinfer-backend-cpu = { workspace = true, optional = true }
+quantinfer-backend-wgpu = { workspace = true, optional = true }
+quantinfer-backend-cuda = { workspace = true, optional = true }
+quantinfer-backend-metal = { workspace = true, optional = true }
+quantinfer-backend-ascend = { workspace = true, optional = true }
+quantinfer-backend-kleidiai = { workspace = true, optional = true }
+quantinfer-backend-tmac = { workspace = true, optional = true }
+quantinfer-adapter-candle = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"

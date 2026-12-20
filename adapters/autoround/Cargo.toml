@@ -1,0 +1,17 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-adapter-autoround"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+quantinfer-adapter-gptq.workspace = true
+quantinfer-core.workspace = true
+quantinfer-format.workspace = true
+quantinfer-quant.workspace = true
+half.workspace = true
+rayon = "1.12"
+serde.workspace = true
+serde_json.workspace = true
+

@@ -1,0 +1,40 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-format-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+quantinfer-format = { path = "../crates/quantinfer-format" }
+quantinfer-core = { path = "../crates/quantinfer-core" }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+
+[[bin]]
+name = "qif_v2_reader"
+path = "fuzz_targets/qif_v2_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qif_v2_package"
+path = "fuzz_targets/qif_v2_package.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+
+[[bin]]
+name = "qif_v2_package_controls"
+path = "fuzz_targets/qif_v2_package_controls.rs"
+test = false
+doc = false
+bench = false

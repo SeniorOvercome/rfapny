@@ -1,0 +1,12 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-tokenizer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+minijinja = { version = "3.1", features = ["loop_controls", "preserve_order", "serde"] }
+minijinja-contrib = { version = "3.1", features = ["pycompat"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }

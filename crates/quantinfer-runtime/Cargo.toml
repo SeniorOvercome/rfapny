@@ -1,0 +1,21 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+semver.workspace = true
+half.workspace = true
+quantinfer-core = { workspace = true }
+quantinfer-format = { workspace = true }
+quantinfer-model = { workspace = true }
+quantinfer-tokenizer = { workspace = true }
+quantinfer-kernel = { workspace = true }
+quantinfer-quant.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+quantinfer-backend-cpu = { workspace = true }

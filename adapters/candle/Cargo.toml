@@ -1,0 +1,15 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-adapter-candle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytemuck = { version = "1", optional = true }
+candle-core = { version = "0.11.1", default-features = false, optional = true }
+quantinfer-core.workspace = true
+quantinfer-format = { workspace = true, optional = true }
+
+[features]
+candle = ["dep:bytemuck", "dep:candle-core", "dep:quantinfer-format"]

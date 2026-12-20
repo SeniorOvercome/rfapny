@@ -1,0 +1,19 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+cpu-simd = ["quantinfer/cpu-simd"]
+
+[dependencies]
+axum = "0.8"
+quantinfer = { workspace = true }
+quantinfer-adapter-lora.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = "0.1"

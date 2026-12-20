@@ -1,0 +1,15 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+quantinfer-backend-cpu = { workspace = true }
+quantinfer-core = { workspace = true }
+quantinfer-kernel = { workspace = true }
+quantinfer-quant = { workspace = true }
+quantinfer-tokenizer = { workspace = true }
+quantinfer-format = { workspace = true }
+serde_json.workspace = true

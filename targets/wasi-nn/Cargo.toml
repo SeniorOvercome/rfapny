@@ -1,0 +1,15 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-target-wasi-nn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+quantinfer = { workspace = true }
+wasmtime = { version = "51.0.0", default-features = false, features = ["std"], optional = true }
+wasmtime-wasi-nn = { version = "51.0.0", default-features = false, optional = true }
+
+[features]
+wasmtime-host = ["dep:wasmtime", "dep:wasmtime-wasi-nn"]
+conformance = ["wasmtime-host", "wasmtime/cranelift", "wasmtime/wat"]

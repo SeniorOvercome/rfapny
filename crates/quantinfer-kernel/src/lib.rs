@@ -1,0 +1,176 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+//! Backend-independent kernel contracts.
+
+#![forbid(unsafe_code)]
+
+use std::fmt;
+
+use quantinfer_core::{
+    CoreError, PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
+};
+
+pub type Result<T> = std::result::Result<T, KernelError>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum KernelError {
+    InvalidInput(String),
+    Core(CoreError),
+    Unsupported(String),
+}
+
+impl fmt::Display for KernelError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidInput(message) | Self::Unsupported(message) => {
+                formatter.write_str(message)
+            }
+            Self::Core(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for KernelError {}
+
+impl From<CoreError> for KernelError {
+    fn from(error: CoreError) -> Self {
+        Self::Core(error)
+    }
+}
+
+/// Registered implementation identities for mandatory backend requirements.
+/// Identity does not attest hardware availability or acceleration of every op.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackendId {
+    Cpu,
+    Wgpu,
+    Cuda,
+    Metal,
+    Ascend,
+    Tmac,
+    KleidiAi,
+}
+
+impl BackendId {
+    pub const ALL: &'static [Self] = &[
+        Self::Cpu,
+        Self::Wgpu,
+        Self::Cuda,
+        Self::Metal,
+        Self::Ascend,
+        Self::Tmac,
+        Self::KleidiAi,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Wgpu => "wgpu",
+            Self::Cuda => "cuda",
+            Self::Metal => "metal",
+            Self::Ascend => "ascend",
+            Self::Tmac => "t-mac",
+            Self::KleidiAi => "kleidiai",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|id| id.name() == name)
+    }
+}
+
+/// The minimal operator contract required by the first native CPU runtime.
+pub trait KernelBackend {
+    /// Custom backends default to no registered identity. This cannot satisfy
+    /// a mandatory backend declaration until explicitly implemented.
+    fn backend_id(&self) -> Option<BackendId> {
+        None
+    }
+
+    /// Keep temporary buffers across calls within one sequence.
+    fn reuse_workspace(&self) -> bool {
+        false
+    }
+
+    fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor>;
+
+    fn matmul_q8_0(&self, lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor>;
+
+    fn matmul_q4_0(&self, lhs: &Tensor, rhs: &QuantizedTensor4) -> Result<Tensor>;
+
+    /// Whether Dense loaders can retain packed Q4_0 codes for this backend.
+    fn supports_packed_q4_0(&self) -> bool {
+        false
+    }
+
+    fn supports_shared_transposed_f32(&self) -> bool {
+        false
+    }
+
+    fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {
+        self.matmul_q4_0(lhs, &rhs.unpack()?)
+    }
+
+    fn matmul_q4_0_packed_output_rows(
+        &self,
+        lhs: &Tensor,
+        rhs: &PackedQuantizedTensor4,
+    ) -> Result<Tensor> {
+        self.matmul_q4_0_output_rows(lhs, &rhs.unpack()?)
+    }
+
+    /// The RHS has logical shape [input, output] with consecutive blocks per output.
+    fn matmul_q8_0_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensor) -> Result<Tensor> {
+        Err(KernelError::Unsupported(
+            "Q8_0 output rows are unsupported".to_owned(),
+        ))
+    }
+
+    /// The RHS has logical shape [input, output] with consecutive blocks per output.
+    fn matmul_q4_0_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensor4) -> Result<Tensor> {
+        Err(KernelError::Unsupported(
+            "Q4_0 output rows are unsupported".to_owned(),
+        ))
+    }
+
+    fn matmul_q4_k(&self, lhs: &Tensor, rhs: &QuantizedTensorQ4K) -> Result<Tensor>;
+
+    fn matmul_q5_k(&self, lhs: &Tensor, rhs: &QuantizedTensorQ5K) -> Result<Tensor>;
+
+    fn matmul_q6_k(&self, lhs: &Tensor, rhs: &QuantizedTensorQ6K) -> Result<Tensor>;
+
+    /// The RHS has logical shape [input, output] with consecutive K-quant blocks per output.
+    fn matmul_q4_k_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
+        Err(KernelError::Unsupported(
+            "Q4_K output rows are unsupported".to_owned(),
+        ))
+    }
+
+    /// The RHS has logical shape [input, output] with consecutive K-quant blocks per output.
+    fn matmul_q5_k_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensorQ5K) -> Result<Tensor> {
+        Err(KernelError::Unsupported(
+            "Q5_K output rows are unsupported".to_owned(),
+        ))
+    }
+
+    /// The RHS has logical shape [input, output] with consecutive K-quant blocks per output.
+    fn matmul_q6_k_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensorQ6K) -> Result<Tensor> {
+        Err(KernelError::Unsupported(
+            "Q6_K output rows are unsupported".to_owned(),
+        ))
+    }
+
+    fn rms_norm(&self, input: &Tensor, weight: &Tensor, epsilon: f32) -> Result<Tensor>;
+
+    fn rms_norm_heads(&self, input: &Tensor, weight: &Tensor, epsilon: f32) -> Result<Tensor>;
+
+    fn softmax(&self, input: &Tensor) -> Result<Tensor>;
+
+    fn silu_mul(&self, gate: &Tensor, up: &Tensor) -> Result<Tensor>;
+
+    /// Apply RoPE. Tables may contain one head-dimension row or one row per token.
+    fn apply_rope(&self, input: &Tensor, cos: &[f32], sin: &[f32]) -> Result<Tensor>;
+
+    fn embedding(&self, table: &Tensor, token_ids: &[usize]) -> Result<Tensor>;
+}

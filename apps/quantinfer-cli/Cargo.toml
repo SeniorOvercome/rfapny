@@ -1,0 +1,25 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+cpu-simd = ["quantinfer/cpu-simd"]
+wgpu = ["quantinfer/wgpu"]
+cuda = ["quantinfer/cuda"]
+metal = ["quantinfer/metal"]
+ascend = ["quantinfer/ascend"]
+kleidiai = ["quantinfer/kleidiai"]
+tmac = ["quantinfer/tmac"]
+
+[dependencies]
+quantinfer = { workspace = true }
+quantinfer-adapter-lora.workspace = true
+quantinfer-core = { workspace = true }
+quantinfer-format = { workspace = true }
+quantinfer-runtime = { workspace = true }
+quantinfer-tokenizer = { workspace = true }
+serde_json.workspace = true
+tempfile = "3"

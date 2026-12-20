@@ -1,0 +1,20 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-adapter-gptq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+quantinfer-core.workspace = true
+quantinfer-format.workspace = true
+quantinfer-quant.workspace = true
+half.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+quantinfer.workspace = true
+quantinfer-backend-cpu.workspace = true
+quantinfer-kernel.workspace = true
+

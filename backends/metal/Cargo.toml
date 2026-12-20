@@ -1,0 +1,15 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "quantinfer-backend-metal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+quantinfer-core = { workspace = true }
+quantinfer-kernel = { workspace = true }
+quantinfer-runtime = { workspace = true }
+quantinfer-backend-wgpu = { workspace = true, optional = true, features = ["native"] }
+
+[features]
+native = ["dep:quantinfer-backend-wgpu"]

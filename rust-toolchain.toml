@@ -1,0 +1,4 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+[toolchain]
+channel = "1.99.1"
+targets = ["wasm32-unknown-unknown"]

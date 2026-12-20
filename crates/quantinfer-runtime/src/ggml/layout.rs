@@ -1,0 +1,250 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+//! GGML matrix layout and projection-row transforms.
+
+use quantinfer_core::{
+    PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE,
+    Q8_0_BLOCK_SIZE,
+};
+use quantinfer_format::{qk_channel, GgmlType, GgufReader};
+
+use super::loader::load_ggml_as_float;
+use crate::{linear::LinearWeight, Result, RuntimeError};
+
+pub(crate) fn load_ggml_packed_q4(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    let weight = reader.tensor_q4_0_packed(name)?;
+    let &[input, output] = weight.shape().dims() else {
+        return Err(RuntimeError::InvalidInput(
+            "packed Q4_0 projection must be rank 2".into(),
+        ));
+    };
+    if !input.is_multiple_of(Q4_0_BLOCK_SIZE) {
+        return Err(RuntimeError::InvalidInput(
+            "packed Q4_0 output rows require block-aligned input".into(),
+        ));
+    }
+    let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+        PackedQuantizedTensor4::from_blocks(
+            weight.shape().clone(),
+            reorder_ggml_rows(weight.blocks(), input / Q4_0_BLOCK_SIZE, dim),
+        )?
+    } else {
+        weight
+    };
+    Ok(LinearWeight::PackedQ4_0OutputRows(weight))
+}
+
+pub(crate) fn load_ggml_linear(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    let info = reader.tensor_info(name)?;
+    let &[input, output] = info.shape.as_slice() else {
+        return Err(RuntimeError::InvalidInput(format!(
+            "GGML matrix {name} must be rank 2"
+        )));
+    };
+    match info.dtype {
+        GgmlType::Q8_0 if input != 0 && input.is_multiple_of(Q8_0_BLOCK_SIZE) => {
+            let weight = reader.tensor_q8_0(name)?;
+            let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+                QuantizedTensor::from_blocks(
+                    weight.shape().clone(),
+                    reorder_ggml_rows(weight.blocks(), input / Q8_0_BLOCK_SIZE, dim),
+                )?
+            } else {
+                weight
+            };
+            Ok(LinearWeight::Q8_0OutputRows(weight))
+        }
+        GgmlType::Q4_0 if input != 0 && input.is_multiple_of(Q4_0_BLOCK_SIZE) => {
+            let weight = reader.tensor_q4_0(name)?;
+            let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+                QuantizedTensor4::from_blocks(
+                    weight.shape().clone(),
+                    reorder_ggml_rows(weight.blocks(), input / Q4_0_BLOCK_SIZE, dim),
+                )?
+            } else {
+                weight
+            };
+            Ok(LinearWeight::Q4_0OutputRows(weight))
+        }
+        GgmlType::Q4_K if input != 0 && input.is_multiple_of(Q4_K_BLOCK_SIZE) => {
+            let weight = reader.tensor_q4_k(name)?;
+            let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+                QuantizedTensorQ4K::from_blocks(
+                    weight.shape().clone(),
+                    reorder_ggml_rows(weight.blocks(), input / Q4_K_BLOCK_SIZE, dim),
+                )?
+            } else {
+                weight
+            };
+            Ok(LinearWeight::Q4_KOutputRows(weight))
+        }
+        GgmlType::Q5_K if input != 0 && input.is_multiple_of(Q4_K_BLOCK_SIZE) => {
+            let weight = reader.tensor_q5_k(name)?;
+            let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+                QuantizedTensorQ5K::from_blocks(
+                    weight.shape().clone(),
+                    reorder_ggml_rows(weight.blocks(), input / Q4_K_BLOCK_SIZE, dim),
+                )?
+            } else {
+                weight
+            };
+            Ok(LinearWeight::Q5_KOutputRows(weight))
+        }
+        GgmlType::Q6_K if input != 0 && input.is_multiple_of(Q4_K_BLOCK_SIZE) => {
+            let weight = reader.tensor_q6_k(name)?;
+            let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+                QuantizedTensorQ6K::from_blocks(
+                    weight.shape().clone(),
+                    reorder_ggml_rows(weight.blocks(), input / Q4_K_BLOCK_SIZE, dim),
+                )?
+            } else {
+                weight
+            };
+            Ok(LinearWeight::Q6_KOutputRows(weight))
+        }
+        GgmlType::F32 | GgmlType::F16 | GgmlType::BF16 => Ok(LinearWeight::F32(load_ggml_matrix(
+            reader, name, rope_heads,
+        )?)),
+        dtype => Err(RuntimeError::InvalidInput(format!(
+            "unsupported GGML projection {name} with input width {input} and type {dtype:?}"
+        ))),
+    }
+}
+
+fn rope_head_dim(name: &str, output: usize, rope_heads: Option<usize>) -> Result<Option<usize>> {
+    rope_heads
+        .map(|heads| {
+            if heads == 0
+                || output == 0
+                || !output.is_multiple_of(heads)
+                || !(output / heads).is_multiple_of(2)
+            {
+                return Err(RuntimeError::InvalidInput(format!(
+                    "GGML matrix {name} has an invalid RoPE layout"
+                )));
+            }
+            Ok(output / heads)
+        })
+        .transpose()
+}
+
+fn reorder_ggml_rows<T: Clone>(blocks: &[T], row_blocks: usize, dim: usize) -> Vec<T> {
+    let mut ordered = blocks.to_vec();
+    for (row, values) in blocks.chunks_exact(row_blocks).enumerate() {
+        let start = qk_channel(row, dim) * row_blocks;
+        ordered[start..start + row_blocks].clone_from_slice(values);
+    }
+    ordered
+}
+
+pub(crate) fn load_ggml_matrix(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<Tensor> {
+    let tensor = load_ggml_as_float(reader, name)?;
+    let &[input, output] = tensor.shape().dims() else {
+        return Err(RuntimeError::InvalidInput(format!(
+            "GGML matrix {name} must be rank 2"
+        )));
+    };
+    let source = tensor.as_f32()?;
+    let mut weights = vec![0.0; source.len()];
+    let head_dim = rope_head_dim(name, output, rope_heads)?;
+    // Bound both sides of the transpose's working set, including large LM heads.
+    // This only reorders independent copies; floating bits and RoPE rows are unchanged.
+    const TILE: usize = 64;
+    for output_start in (0..output).step_by(TILE) {
+        let output_end = (output_start + TILE).min(output);
+        for input_start in (0..input).step_by(TILE) {
+            let input_end = (input_start + TILE).min(input);
+            let rows = &source[output_start * input..output_end * input];
+            for (local_output, row) in rows.chunks_exact(input).enumerate() {
+                let output_index = output_start + local_output;
+                let column = head_dim.map_or(output_index, |dim| qk_channel(output_index, dim));
+                for (local_input, &value) in row[input_start..input_end].iter().enumerate() {
+                    weights[(input_start + local_input) * output + column] = value;
+                }
+            }
+        }
+    }
+    Ok(Tensor::from_f32(vec![input, output], weights)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quantinfer_format::GgufWriter;
+
+    #[test]
+    fn floating_gguf_matrix_layout_preserves_bits_at_tile_edges_and_qk_channels() {
+        for dtype in [GgmlType::F32, GgmlType::F16, GgmlType::BF16] {
+            for input in [1, 7, 63, 64, 65, 127, 257] {
+                let plain = [1, 3, 63, 64, 65, 129, 257].map(|output| (output, None));
+                let rotary = [(8, Some(1)), (24, Some(3)), (128, Some(1)), (384, Some(3))];
+                for (output, heads) in plain.into_iter().chain(rotary) {
+                    let mut state = 0x5b12_3a09_u32;
+                    let source: Vec<_> = (0..input * output)
+                        .map(|index| {
+                            state ^= state << 13;
+                            state ^= state >> 17;
+                            state ^= state << 5;
+                            let bits = if index % 17 == 0 {
+                                (state & 1) << 31
+                            } else if index % 19 == 0 {
+                                ((state & 1) << 31) | 1
+                            } else {
+                                (state & 0x807f_ffff) | 0x3f00_0000
+                            };
+                            f32::from_bits(bits)
+                        })
+                        .collect();
+                    let mut writer = GgufWriter::new();
+                    match dtype {
+                        GgmlType::F32 => {
+                            writer.add_f32_tensor("matrix", vec![input, output], &source)
+                        }
+                        GgmlType::F16 => {
+                            writer.add_f16_tensor("matrix", vec![input, output], &source)
+                        }
+                        GgmlType::BF16 => {
+                            writer.add_bf16_tensor("matrix", vec![input, output], &source)
+                        }
+                        _ => unreachable!(),
+                    }
+                    .unwrap();
+                    let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
+                    let decoded = reader.tensor_f32("matrix").unwrap();
+                    let result = load_ggml_matrix(&reader, "matrix", heads).unwrap();
+                    assert_eq!(result.shape().dims(), &[input, output]);
+                    let actual = result.as_f32().unwrap();
+                    let decoded = decoded.as_f32().unwrap();
+                    for feature in 0..input {
+                        for channel in 0..output {
+                            // Invert adjacent-pair RoPE storage independently of qk_channel.
+                            let stored_row = heads.map_or(channel, |heads| {
+                                let width = output / heads;
+                                let head = channel / width;
+                                let local = channel % width;
+                                head * width + 2 * (local % (width / 2)) + local / (width / 2)
+                            });
+                            assert_eq!(
+                                actual[feature * output + channel].to_bits(),
+                                decoded[stored_row * input + feature].to_bits(),
+                                "{dtype:?} {input}x{output}, heads={heads:?}, [{feature},{channel}]"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

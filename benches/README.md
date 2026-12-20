@@ -1,0 +1,286 @@
+# Benchmarks
+
+Operator, runtime, quantization, and end-to-end performance measurements.
+
+The first reproducible smoke benchmark covers Q8_0 quantization and CPU scalar
+matrix multiplication.
+
+```bash
+cargo run -p quantinfer-xtask -- bench
+```
+
+It prints the iteration count, matrix shape, elapsed nanoseconds, and a numeric
+checksum. The command is also executed by the GitHub Actions workflow.
+
+## Real-model benchmark
+
+Build the CLI in release mode and use a verified GGUF converted from the model
+revision in `model-zoo/manifests`.
+
+```bash
+cargo build --release --locked -p quantinfer-cli
+bash benches/real-model.sh target/release/quantinfer-cli \
+  HuggingFaceTB/SmolLM2-135M 93efa2f097d58c2a74874c7e644dbc9b0cee75a2 f32 /path/to/model.gguf
+```
+
+The benchmark uses five fixed input tokens, eight greedy output tokens, a
+64-token context, and one CPU thread. It records model load time, prefill time,
+time from prefill to the first selected token, throughput between the first
+and last selected tokens, peak process RSS on Linux, and KV cache usage and
+capacity. It also records the CPU model, source revision, GGUF hash, executable
+hash and declared code commit (`QUANTINFER_BENCH_CODE_COMMIT`, or `GITHUB_SHA`
+inside CI; otherwise `unknown`). Energy is marked unmeasured.
+
+Model Conformance publishes reports for the F32, Q8_0 and Q4_0 variants of
+both models. SmolLM2 quantized runs use the GGML output-row layout.
+
+The `baselines/` directory records the i7-12700 single-thread measurements
+and the available GitHub runner measurements.
+
+Model Conformance checks peak RSS against a 10% allowance and verifies exact
+KV cache sizes. On a CPU with a recorded timing baseline, it allows up to 35%
+more prefill, first-token, and decode latency, and requires at least 70% of
+baseline decode throughput. On other CPUs of the same architecture, it still
+checks memory and publishes the timings.
+
+To avoid skipping timing gates when GitHub assigns an unrecorded CPU, Model
+Conformance also rebuilds pinned commit
+`3cd5745116c3e5e6edf3ec20b943ddec201b4686` in a separate target directory with
+the same Rust toolchain. For each model's F32, Q8_0 and Q4_0 variants, it runs
+three fresh processes per executable, interleaving reference/current order,
+and gates per-metric medians using the same limits above. Both sides use the
+exact same GGUF file, CPU, token sequence and runtime configuration. Reports
+must agree on these identities, KV sizes and generated tokens; missing or
+non-finite metrics fail. Raw samples, medians, code commits and binary hashes
+are uploaded. This measures regression relative to that fixed implementation;
+it is not an absolute performance guarantee. File caches and host load remain
+uncontrolled, and historical baseline checks still run separately.
+
+```sh
+python3 benches/paired-model.py --current-cli /path/current/quantinfer-cli \
+  --current-commit FULL_SHA --reference-cli /path/reference/quantinfer-cli \
+  --reference-commit 3cd5745116c3e5e6edf3ec20b943ddec201b4686 \
+  --model-id HuggingFaceTB/SmolLM2-135M \
+  --source-revision 93efa2f097d58c2a74874c7e644dbc9b0cee75a2 \
+  --variant f32 --model /path/model.gguf --output-prefix /tmp/smollm2-paired
+```
+
+| Model | Variant | Quality | Performance and memory | llama.cpp comparison |
+| --- | --- | --- | --- | --- |
+| Qwen3-0.6B | F32, Q8_0, Q4_0 | Transformers logits, prompt tokens, generation and EOS | Prefill, decode, peak RSS and KV cache | |
+| Qwen3-0.6B | Q4_K | Weight and logit error, generation and EOS | | |
+| Qwen3-0.6B | Native Q4_K, Q5_K, Q6_K | Fixed-prompt full logits/KL/Top-K, query-weight error, streaming/KV and QIF parity | | |
+| SmolLM2-135M | F32, Q8_0, Q4_0 | Sampled logits, prompt tokens and generation | Prefill, decode, peak RSS and KV cache | GGML exports |
+| SmolLM2-135M | Native Q4_K, Q5_K, Q6_K | Fixed-prompt full logits/KL/Top-K, query-weight error, streaming/KV and QIF parity | | |
+| SmolLM2-135M | External F16 | Sampled logits, prompt tokens and generation | | |
+| SmolLM2-135M | External Q8_0, Q4_0 | | | Metadata, tensor layout and generated tokens |
+
+The SmolLM2 quantized CLI tests also verify termination by setting the EOS ID
+to the first expected token for the fixed prompt.
+
+## Qwen3 CPU workload matrix
+
+The base1110b22 profile completed16 cases with one reference PACKAGE-zstd
+spread failure1.7774. Its0648201 partition retained12/16 coverage; the current
+combined extension below is the complete15/19 superset. Earlier failures stay
+recorded and do not count as acceptance of this source.
+
+CI partitions the full matrix into baseline, container, native K and GGUF
+jobs, retaining all 15 artifacts/19 workload definitions. Each case still
+compares both executables on the same host with the original warmup, three
+alternating pairs and fixed gates. Hosts and available ISAs can differ between
+shards; the combined report records each host instead of implying one machine.
+The numerical K matrix runs in the native-K job. Explicit step timeouts leave
+time to upload partial reports; an unfinished `running` report cannot pass.
+
+`workload_matrix.py` requires every shard exactly once and re-reads all eight
+process reports/logs per case, including warmups. It verifies digests, source
+and checkpoint bindings, workload/dispatch identities, exact coverage, K
+numerical records and recomputed timing/RSS gates. Missing, noisy or changed
+samples fail even if a cached summary says passed. Python and Python-O negative
+tests cover incomplete shards, old sources, altered gates and raw noise.
+Partitioning addresses the old 180-minute timeout; it does not waive timing
+instability. The old d1b0249 run retained17/19 completed cases, with three fixed
+spread-gate failures, and remains failed/incomplete evidence.
+
+`qwen3-workload.py` adds a Linux x86_64 acceptance matrix for the pinned
+Qwen3-0.6B checkpoint. Both executables must be built in release mode with
+`cpu-simd`, from the declared full commit SHAs, using separate target directories.
+The reference is `3c591e6704056afc9a070ac5d2977138a04b1419`. The driver verifies
+every source file against the model manifest and records converter, executable,
+driver, artifact and raw-report SHA-256 digests.
+
+The representative matrix covers F32, Q8_0, Q4_0 and Q4_K/Q5_K/Q6_K; native
+row-major and GGML output-row storage; all six QIF profile/codec combinations;
+26/256-token prompts and optional 2048-token chunked prefill. Native Q4_0 uses
+both one thread and up to four physical cores at 26/256 tokens. Other cases use
+the selected core count. This is a declared matrix, not all combinations of
+every dimension. Synthetic long prompts repeat the same eight-token sentence
+as the independent sequence reference. Eight greedy output tokens and explicit
+EOS override 151935 keep the amount of work fixed; quality and actual EOS
+semantics remain separate model-conformance gates.
+
+K variants now run in both native QIF and GGML GGUF output-row storage, for a
+total of 15 artifacts and 19 workloads with `--long-context`. Before performance
+sampling, CI compares all K variants' available x86 kernels against scalar on
+26/256-token prefill and cached decode, including every retained K/V value.
+GGML K export uses the existing block encodings and standard file types 14/16/18.
+
+All children share a fixed affinity mask containing one hardware thread per
+physical core in one package/NUMA node. One fresh-process warmup per executable
+precedes three recorded alternating pairs. This warms the OS file cache; it does
+not control the CPU data cache or claim exclusive use of the machine. Reports
+retain actual ISA/kernel dispatch, requested/effective threads, CPU governor and
+frequency bounds, cgroup CPU quota, load and steal counters. A sample spread
+above 1.25 (maximum/minimum for any timing metric), or CPU steal above 1%, fails
+the group. No samples are discarded or automatically retried.
+
+Three-sample medians allow latency at most 1.35 times the reference, throughput
+at least 0.70 times, and peak/load-resident RSS and retained KV/workspace storage
+at most 1.10 times. Logical KV size/capacity and generated tokens must agree.
+Missing, non-finite or inconsistent measurements fail. These fixed limits
+extend the existing regression policy, rather than promise an absolute speed.
+Full PACKAGE payload inventories are checked before and after sampling. Models
+are converted, measured and removed sequentially, so weights are not uploaded.
+Failures retain the summary and completed raw samples.
+
+Workload comparisons require both binaries to report the same requested/effective
+CPU ISA and thread count. Missing or invalid identities fail; a Scalar build cannot
+silently stand in for a SIMD build. The pinned workload reference was built with
+`cpu-simd`; build the candidate with that feature for this original comparison.
+To measure a Scalar optimization, use a separately labelled comparison against a
+matching Scalar build, retaining the original reference and gate results. Individual
+kernel dispatches may change as implementations improve; they remain recorded and
+are stable within each binary's samples, rather than required to match across
+revisions. This check does not change the latency, memory, spread or steal limits.
+
+Each child, including both recorded warmups, also retains a SHA256-bound
+`*.process.json` report. It records the unchanged command and affinity, outcome,
+wall time, and waited-child CPU time, page-fault and context-switch deltas. The
+sampler runs children serially; these resource deltas include their threads and
+waited-for descendants. They exclude earlier children and the sampler's own CPU
+work. A nonzero exit or timeout keeps its process report and still fails normally.
+
+Before/after snapshots record the actual cgroup-v2 membership and CPU quota,
+counters and pressure for its visible ancestry. Unavailable files, a membership
+or quota change, and counter resets remain explicit; they are not zero values.
+Cgroup counters include other tasks in those groups. Whole-process CPU use or
+group throttling does not prove the cause of a particular model phase's delay.
+These observations never exempt a sample from the original timing/steal gates.
+The complete-matrix verifier checks their file hashes and CLI/artifact bindings;
+historical reports retain their original measurement source and verifier.
+
+```sh
+python3 benches/qwen3-workload.py --source /path/qwen3 --output /tmp/workload-results \
+  --current-cli /path/current/quantinfer-cli --current-commit FULL_CURRENT_SHA \
+  --reference-cli /path/reference/quantinfer-cli \
+  --reference-commit 3c591e6704056afc9a070ac5d2977138a04b1419 \
+  --converter /path/current/quantinfer-convert --long-context
+```
+
+`--only q4_0-single-none` records an explicitly partial run. The dedicated
+`Qwen3 CPU Workload Matrix` workflow executes the entire matrix including 2K
+prefill, retains all raw JSON/stdout and gates the final result. Adding the
+workflow does not itself count as a completed real-model acceptance run.
+
+The native K matrix retains the original model-specific gates and adds the
+budgets and artifact publication checks documented in
+[quantization](../docs/quantization/README.md#native-k-quant-storage-and-quality-checks).
+Its one-prompt probability comparison is not a task-accuracy/perplexity
+benchmark. No K-format timing, RSS regression or llama.cpp parity gate is
+implied by these quality rows.
+
+## Optional generation phase resource observations
+
+For a separate CPU diagnostic run, add `--trace-phase-resources` together with
+`--profile-report NEW_REPORT.json`. The report adds `diagnostics.phase_resources`
+for `model_read`, `model_setup`, `prefill` and `decode_loop`. Without the flag,
+the observer performs no procfs reads and the diagnostics field is absent.
+Existing workload/paired drivers do not enable this flag or change their gates.
+
+On Linux, the observer uses the process-wide user/system clock ticks and minor/
+major page faults from [proc stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html).
+Worker threads are included; waited-for child process fields are excluded.
+The clock frequency comes from the process's Linux `AT_CLKTCK` auxv entry,
+not a hard-coded tick rate. Missing files/units, changed process identity and
+decreasing counters remain explicitly unavailable; short phases may record zero
+ticks. These are CPU accounting times, not cycles, instructions or frequency.
+
+Observation windows enclose the existing wall timers and include counter-read
+overhead. Model read/setup exclude tokenization and cache initialization between
+phases. `decode_loop` includes token selection and the final forward and is not
+the first-to-last-token interval used by `profile_decode_ms`. Only successful
+generation publishes this profile; the workload's separate process report
+continues to preserve failed/timeout outcomes. Instrumented runs are diagnostic
+data and do not replace original acceptance samples or establish a historical
+failure's cause. Keep the fixed reference and original failure records intact.
+
+### Manual Qwen3 resource diagnostic
+
+The workload workflow also has an explicit `resource_diagnostics=true` manual
+mode. It runs only the separately named **not acceptance** diagnostic job.
+PR, scheduled and default manual runs keep the complete original matrix and
+strict aggregate. A successful diagnostic workflow does not satisfy acceptance.
+
+This mode observes the original Qwen3-0.6B Q4 SINGLE-none, 256-token/two-worker
+case with one retained warmup and three samples per binary, in the original
+alternating order. The complete artifact SHA and all generated tokens must match
+the preserved failed observation. The original `3c591e6` reference is retained;
+a clean diagnostic copy gets only the recorded CLI observer patch and module.
+Its identity is base commit + patch/module hashes, never the unmodified reference
+identity. Builds use distinct target directories. The QIF converter output keeps
+the original `temporary-model` basename because it is part of the model ID.
+
+`benches/resource_diagnostic.py` keeps the eight profile/log/process records and
+the optional raw [perf stat](https://man7.org/linux/man-pages/man1/perf-stat.1.html)
+CSV. A no-model preflight probes user cycles/instructions/reference cycles and
+software counters; missing tools or permissions are explicit unavailable data.
+Counter values, units, run times and running percentages stay as original text,
+without rescaling or treating unsupported counters as zero. The perf wrapper is
+included in whole-child resource usage; the CLI phase counters exclude it.
+No kernel or frequency controls are changed. Failed children are retained and
+propagated without retry. The report has `acceptance_result: null` and never
+turns a historical failure into a pass. This targeted diagnostic does not replay
+the preceding full matrix or its host history, and by itself cannot establish
+why a historical timing varied.
+
+## QIF / SafeTensors / GGUF storage measurements
+
+```sh
+cargo run --release --locked -p quantinfer-xtask -- qif-bench \
+  --qif /path/to/model.qif --gguf /path/to/model.gguf \
+  --safetensors /path/to/model.safetensors \
+  --qif-tensor token_embd.weight --gguf-tensor token_embd.weight \
+  --safetensors-tensor model.embed_tokens.weight
+```
+
+Each artifact runs in a fresh child process so prior format allocations and
+allocator state do not contaminate its RSS/page-fault measurements. The output
+records process IDs, selected names, dtypes, raw tensor sizes, range byte counts
+and hashes. Select corresponding tensors/variants explicitly; format-default
+ordering is not a semantic mapping. Layout or quantization changes can make
+raw range hashes differ even for related model weights.
+The pinned SmolLM2 source checkpoint and converted artifacts can also have
+different storage precision. Its CI selects the corresponding embedding by
+name and requires identical QIF/GGUF range bytes; the original SafeTensors
+dtype and range hash are reported, not assumed equal to converted F32 bytes.
+
+`open_ns` includes all file reads performed while opening the reader, including
+the current GGUF reader's eager full-file read. QIF and SafeTensors use their
+file-backed control readers. All first-range operations materialize at most
+4096 bytes; SafeTensors range timing includes opening/seeking its payload file.
+`open_to_first_range_ns` measures the full interval including tensor lookup.
+The different reader strategies are printed and should be considered when
+interpreting individual phase timings.
+
+QIF full verification is measured separately from open/range, including its own
+resource deltas. SafeTensors and GGUF report checksum verification unsupported.
+On Linux, RSS/page-fault counters come from procfs; `peak_rss_kb` is the process
+high-water mark at the end of a phase, not an independently reset phase peak.
+RSS deltas may be negative. Other platforms may omit these counters.
+
+The OS file cache is **uncontrolled**. Process isolation does not create cold
+storage caches or remove system load. These measurements compare the supplied
+artifacts and current reader implementations; they do not establish an
+intrinsic format speed advantage. Without paths the command remains an
+in-memory synthetic smoke measurement, labelled `synthetic_memory`.
